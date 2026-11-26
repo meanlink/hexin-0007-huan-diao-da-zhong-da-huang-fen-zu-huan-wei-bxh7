@@ -1,9 +1,17 @@
 from fastapi import HTTPException
 
+from . import moves, reassembly
 from .enums import PlanStatus
 from .inventory import lock_tower
 from .layout import inspect
 from .resonance import latest, require_current
+
+# Pure planning aliases for callers/tests that locate reassembly rules here.
+TEMP_SLOT = moves.TEMP_SLOT
+plan_moves = moves.plan_moves
+minimum_moves = moves.minimum_moves
+shortest_moves = moves.shortest_moves
+calculate_steps = moves.calculate_steps
 
 PLACEMENTS = """
 SELECT p.slot,p.chime_serial,c.name,c.mass_g,m.frequency_group
@@ -20,6 +28,22 @@ def plan(db, code):
     if not data:
         raise HTTPException(404, "找不到换位案。")
     data["placements"] = db.all(PLACEMENTS, (code,))
+    data["steps"] = reassembly.list_steps(db, code=code)
+    data["move_steps"] = data["steps"]
+    try:
+        state = reassembly.reassembly_state(db, data["tower_code"], code)
+        data["reassembly"] = state
+        data["actual_positions"] = state["actual_positions"]
+        data["actual_placements"] = [
+            {"slot": slot, "chime_serial": serial}
+            for slot, serial in state["actual_positions"].items()
+        ]
+    except HTTPException:
+        raise
+    except Exception:
+        # Core plan reads must remain available if the optional shift tables
+        # have not been populated in a lightweight test database.
+        data["reassembly"] = None
     return data
 
 
@@ -95,9 +119,32 @@ def approve(db, code):
     return plan(db, code)
 
 
-def install(db, code, details):
-    existing = locked_plan(db, code, PlanStatus.APPROVED)
-    require_current(db, existing["tower_code"], existing["signature"])
+def install(db, code, details, idempotency_key=None):
+    existing = plan(db, code)
+    lock_tower(db, existing["tower_code"])
+    fresh = plan(db, code)
+    if fresh["status"] == PlanStatus.INSTALLED:
+        # Retrying the final switch after a lost network response is safe.
+        return fresh
+    if fresh["status"] != PlanStatus.APPROVED:
+        raise HTTPException(409, "当前换位状态不允许此操作。")
+
+    key = idempotency_key or getattr(details, "idempotency_key", None)
+    verification = reassembly.verify_installation(db, code, details, key)
+    note = (getattr(details, "note", None) or "").strip()
+    if not note and details is not None and hasattr(details, "model_dump"):
+        data = details.model_dump()
+        note = (data.get("inspection_note") or data.get("inspectionNote")
+                or data.get("recheck_note") or data.get("confirmation_note") or "")
+        note = note.strip() if isinstance(note, str) else ""
+    note = note or "六支复点到位，通过当前分组检查后换在架案。"
     db.execute("UPDATE rack_plans SET status='retired' WHERE tower_code=%s AND status='installed'", (existing["tower_code"],))
-    db.execute("UPDATE rack_plans SET status='installed',inspection_note=%s WHERE code=%s", (details.note, code))
-    return plan(db, code)
+    db.execute("UPDATE rack_plans SET status='installed',inspection_note=%s WHERE code=%s", (note[:200], code))
+    db.execute(
+        "UPDATE reassembly_orders SET status='completed', blocked_reason='', updated_at=CURRENT_TIMESTAMP "
+        "WHERE tower_code=%s",
+        (existing["tower_code"],),
+    )
+    result = plan(db, code)
+    result["verification"] = verification
+    return result

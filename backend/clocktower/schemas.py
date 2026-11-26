@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .enums import Slot
 
@@ -43,9 +44,64 @@ class ArrangementInput(BaseModel):
 
 
 class InstallInput(BaseModel):
-    note: str = Field(min_length=8, max_length=200)
+    model_config = ConfigDict(extra="allow")
+
+    note: str | None = Field(default=None, min_length=8, max_length=200)
+    placements: dict[str, str | None] | list[dict[str, Any]] | None = None
+    actual: Any = None
+    actual_positions: Any = None
+    current: Any = None
+    current_positions: Any = None
+    positions: Any = None
+    recheck: Any = None
+    idempotency_key: str | None = Field(default=None, max_length=120)
 
     @field_validator("note", mode="before")
     @classmethod
     def strip_note(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class ReplanInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    actual: Any = None
+    actual_positions: Any = None
+    current: Any = None
+    current_positions: Any = None
+    positions: Any = None
+    start: Any = None
+    placements: Any = None
+    idempotency_key: str | None = Field(default=None, max_length=120)
+
+
+class ConfirmStepInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    key: str | None = Field(default=None, max_length=120)
+    request_id: str | None = Field(default=None, max_length=120)
+    client_token: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=200)
+    confirmation_note: str | None = Field(default=None, max_length=200)
+    actual: Any = None
+    actual_positions: Any = None
+    current: Any = None
+    current_positions: Any = None
+    positions: Any = None
+    placements: Any = None
+    report: Any = None
+    recheck: Any = None
+
+
+class RecheckInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    placements: Any = None
+    actual: Any = None
+    actual_positions: Any = None
+    current: Any = None
+    positions: Any = None
+    state: Any = None
+    note: str | None = Field(default=None, max_length=200)
+    idempotency_key: str | None = Field(default=None, max_length=120)

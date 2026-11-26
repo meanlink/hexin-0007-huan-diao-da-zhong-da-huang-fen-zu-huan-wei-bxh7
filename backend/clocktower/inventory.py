@@ -38,4 +38,9 @@ def add_sweep(db, serial, values):
     )
     if not changed:
         raise HTTPException(409, "这一测振时间已登记。")
+    # A new sweep changes the vibration fingerprint.  Unclaimed move steps are
+    # planned against the old truth and must be regenerated after regrouping.
+    from .reassembly import invalidate_pending
+
+    invalidate_pending(db, chime["tower_code"], "new_sweep_recorded")
     return db.one("SELECT * FROM sweeps WHERE chime_serial=%s AND tested_at=%s", (serial, values.tested_at))

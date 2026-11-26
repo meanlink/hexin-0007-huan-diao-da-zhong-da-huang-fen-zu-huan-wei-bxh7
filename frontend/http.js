@@ -11,10 +11,16 @@ export async function api(path, options = {}) {
   });
   const data = await result.json();
   if (!result.ok) {
-    const detail = Array.isArray(data.detail) ?
-      data.detail.map(item => item.loc?.join('.') + ' ' + item.msg).join('，') : data.detail;
+    let detail = data.detail;
+    if (Array.isArray(detail)) {
+      detail = detail.map(item => item.loc?.join('.') + ' ' + item.msg).join('，');
+    } else if (detail && typeof detail === 'object') {
+      detail = detail.message || detail.reason || detail.code || JSON.stringify(detail);
+    }
     const error = new Error(detail || '操作失败');
     error.status = result.status;
+    error.code = data.code || response.headers.get('X-Error-Code') || (data.detail && data.detail.code);
+    error.data = data;
     throw error;
   }
   return data;
